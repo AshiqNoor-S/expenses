@@ -44,7 +44,7 @@ function load() {
   }
 }
 function save() {
-  try { store.set(KEY, JSON.stringify(st)); return true; }
+  try { store.set(KEY, JSON.stringify(st)); syncSoon(); return true; }
   catch { toast('Could not save. Your phone may be out of space.'); return false; }
 }
 // Every change goes through here: save, redraw, and offer undo.
@@ -185,7 +185,8 @@ function account() {
   ${st.acct ? `<p class="hint" style="padding:0 4px 14px">Goes up with salary and money in, and down with expenses${st.acct.invest ? ' and investments' : ''}. Entries dated before ${shortDate(st.acct.at)} don’t change it.</p>` : ''}
   <div class="card">${row({ act: 'salary', id: '', ic: 'banknote', title: 'Monthly salary', sub: nx ? 'Next on ' + shortDate(nx) : 'Added to your balance every payday', right: st.salary ? rs(st.salary.amt) : 'Set' })}
   ${row({ act: 'prefs', id: '', ic: 'sparkles', title: 'Name and theme', sub: THEMES[st.prefs.theme]?.[0] || '', right: '' })}
-  ${row({ act: 'backup-sheet', id: '', ic: 'settings', title: 'Backup and restore', sub: st.backupAt ? 'Last backup ' + shortDate(st.backupAt) : 'No backup yet', right: '' })}</div>
+  ${row({ act: 'backup-sheet', id: '', ic: 'settings', title: 'Backup and restore', sub: st.backupAt ? 'Last backup ' + shortDate(st.backupAt) : 'No backup yet', right: '' })}
+  ${row({ act: 'sync-sheet', id: '', ic: 'sheet', title: 'Google Sheet sync', sub: syncText(), right: '' })}</div>
   <h2>Money in</h2>${inc.length ? `<div class="card">${inc.slice(0, 24).map(incRow).join('')}</div>` : empty('Nothing yet', 'Salary appears here on payday. Tap + for a bonus, refund or anything else.')}`;
 }
 const isIOS = /iPhone|iPad/.test(navigator.userAgent), installed = !!native || navigator.standalone || matchMedia('(display-mode:standalone)').matches;
@@ -217,7 +218,7 @@ function roll(el) {
 
 /* ---------- sheets ---------- */
 const sheet = $('#sheet');
-const f = (label, name, o = {}) => `<label class="f"><span>${label}</span><input name="${name}" type="${o.type || 'text'}" value="${o.type === 'checkbox' ? 1 : esc(o.value)}" placeholder="${esc(o.ph || '')}" ${o.num ? 'inputmode="decimal"' : ''} ${o.checked ? 'checked' : ''} maxlength="60" autocomplete="off"></label>`;
+const f = (label, name, o = {}) => `<label class="f"><span>${label}</span><input name="${name}" type="${o.type || 'text'}" value="${o.type === 'checkbox' ? 1 : esc(o.value)}" placeholder="${esc(o.ph || '')}" ${o.num ? 'inputmode="decimal"' : ''} ${o.checked ? 'checked' : ''} maxlength="${o.max || 60}" autocomplete="off" ${o.type === 'url' ? 'autocapitalize="off" spellcheck="false"' : ''}></label>`;
 const amtField = (v, name = 'amt') => `<div class="amt"><span>₹</span><input name="${name}" class="amtin" inputmode="decimal" placeholder="0" value="${plain(v)}" aria-label="Amount in rupees" autocomplete="off" maxlength="14"></div>`;
 const picker = (opts, name, sel, tinted) => `<div class="pick">${Object.entries(opts).map(([k, [n, i]]) => `<label><input type="radio" name="${name}" value="${k}" ${k === sel ? 'checked' : ''}><span class="dot ${tinted ? tint(k) : ''}">${icon(i)}</span>${n}</label>`).join('')}</div>`;
 function openSheet({ title, body, save: onSave, actions = {}, focus, ready }) {
@@ -452,6 +453,113 @@ function settings() {
   });
 }
 
+/* ---------- Google Sheet sync ---------- */
+// The phone stays the main copy. After each change the whole state goes to the user's own Apps Script,
+// which rewrites the tabs. Settings stay out of the data, so backups and undo never touch them.
+const SYNC_KEY = 'expenses.sync';
+let sync = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch { return {}; } })(), syncing = false, syncTimer;
+const keepSync = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch { } };
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(20)), b => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'[b % 56]).join('');
+const goodUrl = u => /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u);
+function ago(ms) {
+  const m = Math.round((Date.now() - ms) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : shortDate(L.iso(new Date(ms)));
+}
+function syncText() {
+  if (!sync.url) return 'Not set up';
+  if (syncing) return 'Syncing…';
+  if (sync.dirty && !navigator.onLine) return 'Waiting for internet';
+  if (sync.err) return 'Didn’t sync: ' + sync.err;
+  return sync.at ? 'Synced ' + ago(sync.at) : 'Not synced yet';
+}
+const showSync = () => document.querySelectorAll('[data-act=sync-sheet] small, .syncst').forEach(e => e.textContent = syncText());
+// iPhones don't always fire 'online', so retry a waiting change now and then (not after the script refused it).
+setInterval(() => { if (document.hidden) return; if (sync.dirty && navigator.onLine && (!sync.err || sync.net)) syncNow(); else showSync(); }, 30000);
+
+async function callSheet(body) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 25000);
+  let r;
+  try {
+    r = await fetch(sync.url, { method: 'POST', body: JSON.stringify({ secret: sync.code, ...body }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl.signal });
+  } catch { throw Object.assign(new Error(navigator.onLine ? 'Couldn’t reach your script. Check the link.' : 'No internet'), { net: true }); }
+  finally { clearTimeout(t); }
+  let j; try { j = await r.json(); } catch { throw new Error('Couldn’t read the reply. Check the link and that access is set to Anyone.'); }
+  if (!j.ok) throw new Error(j.error || 'Your script refused it');
+  return j;
+}
+function syncSoon() {
+  if (!sync.url) return;
+  sync.dirty = 1; keepSync();
+  clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1500);
+}
+async function syncNow() {
+  if (!sync.url || syncing) return;
+  if (!navigator.onLine) return showSync();
+  syncing = true; sync.dirty = 0; showSync();
+  try {
+    const at = Date.now();
+    await callSheet({ action: 'push', at, data: st, tabs: L.sheetTabs(st, today(), { cat: k => cat(k)[0], kind: k => potKind(k)[0] }) });
+    sync.at = at; sync.err = null; sync.net = false;
+  } catch (e) { sync.err = e.message; sync.net = !!e.net; sync.dirty = 1; }
+  syncing = false; keepSync(); showSync();
+  if (sync.dirty && !sync.err) syncSoon(); // something changed while sending
+}
+const hasData = d => !!(d.acct || ['tx', 'income', 'fds', 'sips', 'others', 'pots'].some(k => d[k]?.length));
+function useSheetData(data) {
+  const next = L.readBackup(JSON.stringify(data));
+  potId = invId = null;
+  change(() => { st = next; L.runRepeats(st, today(), newId); L.runSalary(st, today(), newId); }, 'Restored from Google Sheet');
+}
+async function sheetRestore() {
+  try {
+    const r = await callSheet({ action: 'get' });
+    if (!r.data) return toast('Your Google Sheet has no data yet.');
+    if (!confirm(`Replace everything in the app with your Google Sheet copy (${plural(r.data.tx?.length || 0, 'expense')}, synced ${ago(r.at)})?`)) return;
+    useSheetData(r.data);
+  } catch (e) { toast(e.message); }
+}
+// First connection: check the link and code, and never let an empty phone wipe a Sheet that has data.
+async function connect(url, code) {
+  const was = { ...sync };
+  sync = { url, code }; showSync();
+  try {
+    const r = await callSheet({ action: 'get' });
+    if (r.data && hasData(r.data)) {
+      if (!hasData(st)) {
+        if (confirm(`Your Google Sheet has ${plural(r.data.tx?.length || 0, 'expense')}. Put them on this phone?`)) { keepSync(); useSheetData(r.data); return; }
+      } else if (!confirm('Your Google Sheet already has data. Replace it with what’s on this phone?')) throw new Error('Sync not turned on');
+    }
+    keepSync(); toast('Sync turned on'); syncNow();
+  } catch (e) { sync = was.url ? was : { code }; keepSync(); showSync(); toast(e.message); }
+}
+function syncSheet() {
+  sync.code ||= newCode(); keepSync();
+  const on = !!sync.url;
+  openSheet({
+    title: 'Google Sheet sync',
+    body: `<p class="hint" style="padding:0 4px 12px">After each change, everything is copied to your own Google Sheet. This phone stays the main copy and works offline. <strong class="syncst">${esc(syncText())}</strong></p>
+      <div class="card">${f('Secret code', 'code', { value: sync.code, max: 64 })}${f('Web app link', 'url', { type: 'url', value: sync.url, ph: 'https://script.google.com/…/exec', max: 300 })}</div>
+      <p class="hint" style="padding:8px 4px 16px">Put this code in the script first, then paste the script’s web app link here. <button type="button" class="link" data-copy>Copy code</button></p>`,
+    ready: form => {
+      const b = sheet.querySelector('[data-copy]');
+      b.onclick = async () => { try { await navigator.clipboard.writeText(form.elements.code.value.trim()); b.textContent = 'Copied'; } catch { form.elements.code.select(); } };
+    },
+    save: d => {
+      const url = d.url.trim(), code = d.code.trim();
+      need(/^[A-Za-z0-9]{16,64}$/.test(code), 'The secret code should be 16 or more letters and numbers.');
+      need(goodUrl(url), 'Paste the web app link that ends in /exec.');
+      return () => connect(url, code);
+    },
+    actions: on ? {
+      now: { label: 'Sync now', run: syncNow },
+      get: { label: 'Restore from Google Sheet', run: sheetRestore },
+      off: { label: 'Turn off sync', bad: true, run: () => { sync = { code: sync.code }; keepSync(); render(); toast('Sync turned off. Your Sheet keeps its copy.'); } }
+    } : {}
+  });
+}
+addEventListener('online', () => { if (sync.dirty) syncNow(); else showSync(); });
+addEventListener('offline', showSync);
+
 /* ---------- events ---------- */
 const find = (k, id) => st[k].find(x => x.id === id);
 const go = fn => { fn(); render(true); scrollTo(0, 0); };
@@ -469,7 +577,7 @@ const ACTS = {
   other: id => go(() => { invId = id; }), pot: id => go(() => { tab = 'expenses'; catFilter = null; potId = id; }),
   addition: id => additionSheet(find('others', invId).adds.find(a => a.id === id)),
   'edit-other': () => otherSheet(find('others', invId)), 'edit-pot': () => potSheet(find('pots', potId)),
-  'new-fd': () => fdSheet(), 'new-sip': () => sipSheet(), 'new-other': () => otherSheet(), 'backup-sheet': settings, backup
+  'new-fd': () => fdSheet(), 'new-sip': () => sipSheet(), 'new-other': () => otherSheet(), 'backup-sheet': settings, backup, 'sync-sheet': syncSheet
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) ACTS[b.dataset.act]?.(b.dataset.id); });
 
@@ -511,7 +619,7 @@ const vv = window.visualViewport;
 vv?.addEventListener('resize', () => { const kb = Math.max(0, innerHeight - vv.height); sheet.style.marginBottom = kb > 80 ? kb + 'px' : ''; sheet.style.maxHeight = kb > 80 ? vv.height - 24 + 'px' : ''; });
 
 function wake() { if (L.runRepeats(st, today(), newId) + L.runSalary(st, today(), newId)) save(); if (!sheet.open) render(); }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); if (sync.dirty) syncNow(); } });
 // Quick add from a Shortcut: #add?amt=250&cat=food&note=Lunch opens a filled-in Add sheet, saved with one tap.
 function quickAdd() {
   if (!location.hash.startsWith('#add')) return;

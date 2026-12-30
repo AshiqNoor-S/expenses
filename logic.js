@@ -166,3 +166,33 @@ export function readBackup(text) {
     ok('pots', p => typeof p.name === 'string' && (p.budget == null || num(p.budget))))) bad();
   return { ...emptyState(), ...d };
 }
+
+// Rows for the Google Sheet tabs. The app works the numbers out so the Sheet always matches it.
+// names: { cat: key => label, kind: key => label }
+export function sheetTabs(st, today, names) {
+  const newest = (a, b) => b.date.localeCompare(a.date), pot = id => st.pots.find(p => p.id === id);
+  const r2 = n => Math.round(n * 100) / 100;
+  const expenses = [...st.tx].sort(newest).map(t => [t.date, t.amt, names.cat(t.cat), t.note || '', pot(t.pot)?.name || '', t.rid && st.rec.some(r => r.id === t.rid) ? 'Yes' : '']);
+  const income = [...st.income].sort(newest).map(t => [t.date, t.amt, t.note || '', t.sal ? 'Salary' : 'Other']);
+  const status = x => x.closed ? 'Withdrawn' : 'Open', inv = [];
+  for (const f of st.fds) { const v = fdValue(f, f.closed && f.closed < today ? f.closed : today); inv.push(['FD', f.name, f.amt, r2(v), r2(v - f.amt), `${f.rate}% until ${f.end}, ${Math.round(fdMaturity(f))} at end`, f.start, f.closed ? 'Withdrawn' : f.end <= today ? 'Matured' : 'Open']); }
+  for (const s of st.sips) { const i = sipInvested(s, today), v = currentValue(s, i); inv.push(['SIP', s.name, i, r2(v), r2(v - i), `${sipAmount(s)} a month`, s.start, s.closed ? 'Withdrawn' : s.end && s.end <= today ? 'Stopped' : 'Open']); }
+  for (const o of st.others) { const i = otherInvested(o), v = currentValue(o, i), first = o.adds.map(a => a.date).sort()[0] || ''; inv.push(['Other', o.name, i, r2(v), r2(v - i), `${o.adds.length} additions`, first, status(o)]); }
+  const trips = st.pots.map(p => {
+    const tx = st.tx.filter(t => t.pot === p.id), spent = sum(tx), d = tx.map(t => t.date).sort();
+    return [p.name, names.kind(p.kind), p.budget ?? '', spent, p.budget == null ? '' : r2(p.budget - spent), tx.length, d[0] || '', d[d.length - 1] || ''];
+  });
+  const dates = [...st.tx, ...st.income].map(t => t.date).filter(d => d <= today).sort(), months = [];
+  for (let m = today.slice(0, 7); dates.length && m >= dates[0].slice(0, 7); m = shiftMonth(m, -1)) months.push(m);
+  const monthly = months.map(m => {
+    const s = monthSummary(st, m, today), got = sum(st.income.filter(t => t.date.startsWith(m)));
+    return [m, s.total, s.everyday, s.special, got, investedIn(st, m, today), r2(got - s.total), s.count];
+  });
+  return [
+    { name: 'Expenses', head: ['Date', 'Amount', 'Category', 'Note', 'Trip', 'Repeats monthly'], types: ['date', 'money', 'text', 'text', 'text', 'text'], rows: expenses },
+    { name: 'Money in', head: ['Date', 'Amount', 'Note', 'Type'], types: ['date', 'money', 'text', 'text'], rows: income },
+    { name: 'Investments', head: ['Type', 'Name', 'Invested', 'Value now', 'Gain', 'Details', 'Started', 'Status'], types: ['text', 'text', 'money', 'money', 'money', 'text', 'date', 'text'], rows: inv },
+    { name: 'Trips', head: ['Name', 'Kind', 'Budget', 'Spent', 'Left', 'Expenses', 'First', 'Last'], types: ['text', 'text', 'money', 'money', 'money', 'int', 'date', 'date'], rows: trips },
+    { name: 'Monthly summary', head: ['Month', 'Spent', 'Everyday', 'Trips', 'Money in', 'Invested', 'Money in − spent', 'Expenses'], types: ['month', 'money', 'money', 'money', 'money', 'money', 'money', 'int'], rows: monthly }
+  ];
+}

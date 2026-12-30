@@ -1,5 +1,5 @@
 // Change VERSION whenever any app file changes, or phones keep the old copy.
-const VERSION = 'expenses-v5';
+const VERSION = 'expenses-v6';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'icons.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
