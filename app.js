@@ -33,7 +33,7 @@ const big = (n, key) => { const t = rs0(n); return `<div class="big ${t.length >
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /* ---------- storage ---------- */
-let st, tab = 'home', month = null, potId = null, invId = null, toastTimer;
+let st, tab = 'home', month = null, potId = null, invId = null, months = false, toastTimer;
 function load() {
   const raw = store.get();
   if (!raw) return L.emptyState();
@@ -134,12 +134,13 @@ function home() {
 }
 let catFilter = null;
 const potOrder = () => { const last = {}; for (const t of st.tx) if (t.pot && t.date > (last[t.pot] || '')) last[t.pot] = t.date; return [...st.pots].sort((a, b) => (last[b.id] || '9').localeCompare(last[a.id] || '9')); };
-const chipBar = () => `<div class="chipbar" id="chips"><button data-act="all" ${potId ? '' : 'aria-current="true"'}>All</button>${potOrder().map(p =>
+const chipBar = () => `<div class="chipbar" id="chips"><button data-act="all" ${potId || months ? '' : 'aria-current="true"'}>All</button><button data-act="months" ${months ? 'aria-current="true"' : ''}>${icon('calendar')}Months</button>${potOrder().map(p =>
   `<button data-act="pot" data-id="${esc(p.id)}" ${p.id === potId ? 'aria-current="true"' : ''}>${icon(potKind(p.kind)[1])}${esc(p.name)}</button>`).join('')}<button class="new" data-act="new-pot">${icon('plus')}New trip</button></div>`;
 function expenses() {
   if (potId && !find('pots', potId)) potId = null;
   const top = `<div class="top"><h1>Expenses</h1>${potId ? '<button class="link" data-act="edit-pot">Edit trip</button>' : ''}</div>${chipBar()}`;
   if (potId) return top + potDetail();
+  if (months) return top + monthsView();
   const ym = curMonth(), all = st.tx.filter(t => t.date.startsWith(ym) && (!catFilter || (!t.pot && t.cat === catFilter))), days = {};
   for (const t of recent(all)) (days[t.date] ??= []).push(t);
   return `${top}<div class="top" style="margin:4px 0 0">${monthNav()}<b class="num">${rs(L.sum(all))}</b></div>
@@ -147,11 +148,21 @@ function expenses() {
   ${Object.entries(days).map(([d, a]) => `<h2>${dayName(d)}<span>${rs(L.sum(a))}</span></h2><div class="card">${a.map(t => txRow(t)).join('')}</div>`).join('')
     || empty('No expenses here', 'Tap + to add one.')}`;
 }
+function monthsView() {
+  const tiles = L.monthTiles(st, today()); if (!tiles.length) return empty('No months yet', 'Tap + to add your first expense.');
+  const max = Math.max(...tiles.map(t => t.spent), 1), years = {};
+  for (const t of tiles) (years[t.ym.slice(0, 4)] ??= []).push(t);
+  return Object.entries(years).sort((a, b) => b[0].localeCompare(a[0])).map(([y, a]) => `<h2>${y}<span>${rs0(L.sum(a.map(t => ({ amt: t.spent }))))}</span></h2><div class="mgrid">${a.map(t => `
+    <button class="card mtile" data-act="month" data-id="${t.ym}"><small>${dt(t.ym + '-01', { month: 'long' })}</small><b class="num">${rs0(t.spent)}</b>
+    <span class="bar"><i style="width:${t.spent / max * 100}%"></i></span>
+    <span class="mute">${t.count ? plural(t.count, 'expense') : 'Nothing spent'}</span>
+    <span class="mute">${t.top ? esc(cat(t.top[0])[0]) + ' most' : t.trips ? 'All on trips' : ''}${t.got ? `${t.top || t.trips ? ' · ' : ''}+${rs0(t.got)} in` : ''}</span></button>`).join('')}</div>`).join('');
+}
 function invest() {
   if (invId) return otherDetail();
   const now = today(), p = L.portfolio(st, now), g = gain(p.inv, p.val);
-  const sec = (t, key, rows, hint) => `<h2>${t}<span>${rows.length ? rs0(p[key].val) : ''}</span></h2><div class="card">${rows.join('') ||
-    `<button class="row" data-act="new-${key}"><span class="dot">${icon('plus')}</span><span class="grow"><span>Add ${hint}</span></span></button>`}</div>`;
+  const sec = (t, key, rows, hint, more) => `<h2>${t}<span>${rows.length ? rs0(p[key].val) : ''}</span></h2><div class="card">${rows.join('')}
+    <button class="row add" data-act="new-${key}"><span class="dot">${icon('plus')}</span><span class="grow"><span>${rows.length ? 'Add another ' + more : 'Add ' + hint}</span></span></button></div>`;
   const on = a => a.filter(x => !x.closed), fds = on(st.fds).sort((a, b) => a.end.localeCompare(b.end)).map(f => {
     const d = L.daysBetween(now, f.end);
     return row({ act: 'fd', id: f.id, ic: 'landmark', title: f.name, sub: `${f.rate}% · ${d > 0 ? plural(d, 'day') + ' left' : 'Matured ' + shortDate(f.end)}`, right: rs0(L.fdValue(f, now)), rsub: `${rs0(L.fdMaturity(f))} at end` });
@@ -165,7 +176,7 @@ function invest() {
     return row({ act: 'other', id: o.id, ic: 'coins', title: o.name, sub: plural(o.adds.length, 'addition'), right: rs0(L.currentValue(o, inv)), rsub: `${rs0(inv)} in` });
   });
   return `<div class="top"><h1>Investments</h1></div><section class="hero"><p style="margin:0">Current value</p>${big(p.val, 'inv')}<p>${rs0(p.inv)} invested${g ? ' · ' + g : ''}</p></section>
-  ${sec('Fixed deposits', 'fd', fds, 'a fixed deposit')}${sec('SIPs', 'sip', sips, 'a SIP')}${sec('Other', 'other', others, 'gold, stocks, PPF or anything else')}`;
+  ${sec('Fixed deposits', 'fd', fds, 'a fixed deposit', 'FD')}${sec('SIPs', 'sip', sips, 'a SIP', 'SIP')}${sec('Other', 'other', others, 'gold, stocks, PPF or anything else', 'investment')}`;
 }
 function otherDetail() {
   const o = st.others.find(x => x.id === invId && !x.closed); if (!o) { invId = null; return invest(); }
@@ -337,7 +348,7 @@ function potSheet(p) {
     body: picker(POTS, 'kind', p?.kind || 'trip') + `<div class="card">${f('Name', 'name', { value: p?.name, ph: 'Vietnam, tickets home…' })}${f('Budget', 'budget', { value: plain(p?.budget), ph: 'Optional', num: 1 })}</div>`,
     save: d => {
       const n = { name: getName(d.name), kind: d.kind, budget: getOpt(d.budget, 'Budget') || null };
-      return () => change(() => { if (p) Object.assign(st.pots.find(x => x.id === p.id), n); else { const id = newId(); st.pots.push({ id, ...n }); potId = id; } });
+      return () => change(() => { if (p) Object.assign(st.pots.find(x => x.id === p.id), n); else { const id = newId(); st.pots.push({ id, ...n }); potId = id; months = false; } });
     },
     actions: p ? {
       k: del(() => change(() => { unpot(p.id); for (const t of st.tx) if (t.pot === p.id) t.pot = null; }, 'Moved to everyday expenses'), 'Delete trip, keep its expenses'),
@@ -564,17 +575,19 @@ addEventListener('offline', showSync);
 const find = (k, id) => st[k].find(x => x.id === id);
 const go = fn => { fn(); render(true); scrollTo(0, 0); };
 const ACTS = {
-  tab: id => go(() => { tab = id; potId = invId = catFilter = null; if (id === 'home' || id === 'expenses') month = null; }),
+  tab: id => go(() => { tab = id; potId = invId = catFilter = null; months = false; if (id === 'home' || id === 'expenses') month = null; }),
   prev: () => go(() => { month = L.shiftMonth(curMonth(), -1); }),
   next: () => go(() => { month = L.shiftMonth(curMonth(), 1); if (month >= today().slice(0, 7)) month = null; }),
-  all: () => go(() => { potId = null; }),
+  all: () => go(() => { potId = null; months = false; }),
+  months: () => go(() => { potId = catFilter = null; months = true; }),
+  month: ym => go(() => { months = false; month = ym >= today().slice(0, 7) ? null : ym; }),
   back: () => go(() => { potId = invId = null; }),
-  cat: id => go(() => { tab = 'expenses'; potId = null; catFilter = id; }), clear: () => go(() => { catFilter = null; }),
+  cat: id => go(() => { tab = 'expenses'; potId = null; months = false; catFilter = id; }), clear: () => go(() => { catFilter = null; }),
   add: () => tab === 'invest' ? (invId ? additionSheet() : investMenu()) : txSheet(null, potId, tab === 'account' ? 'in' : 'out'),
   'del-tx': id => change(() => drop('tx', id), 'Expense deleted'), 'del-inc': id => change(() => drop('income', id), 'Deleted'),
   inc: id => incSheet(find('income', id)), balance: balanceSheet, salary: salarySheet, prefs: prefsSheet, 'new-pot': () => potSheet(),
   tx: id => txSheet(find('tx', id)), fd: id => fdSheet(find('fds', id)), sip: id => sipSheet(find('sips', id)),
-  other: id => go(() => { invId = id; }), pot: id => go(() => { tab = 'expenses'; catFilter = null; potId = id; }),
+  other: id => go(() => { invId = id; }), pot: id => go(() => { tab = 'expenses'; catFilter = null; months = false; potId = id; }),
   addition: id => additionSheet(find('others', invId).adds.find(a => a.id === id)),
   'edit-other': () => otherSheet(find('others', invId)), 'edit-pot': () => potSheet(find('pots', potId)),
   'new-fd': () => fdSheet(), 'new-sip': () => sipSheet(), 'new-other': () => otherSheet(), 'backup-sheet': settings, backup, 'sync-sheet': syncSheet

@@ -167,6 +167,21 @@ export function readBackup(text) {
   return { ...emptyState(), ...d };
 }
 
+// Every month from the first entry up to this one, newest first.
+export function activeMonths(st, today) {
+  const first = [...st.tx, ...st.income].map(t => t.date).filter(d => d <= today).sort()[0], out = [];
+  for (let m = today.slice(0, 7); first && m >= first.slice(0, 7); m = shiftMonth(m, -1)) out.push(m);
+  return out;
+}
+
+// One tile per month for the Months view.
+export function monthTiles(st, today) {
+  return activeMonths(st, today).map(ym => {
+    const s = monthSummary(st, ym, today);
+    return { ym, spent: s.total, count: s.count, got: sum(st.income.filter(t => t.date.startsWith(ym))), top: s.cats[0] || null, trips: s.special };
+  });
+}
+
 // Rows for the Google Sheet tabs. The app works the numbers out so the Sheet always matches it.
 // names: { cat: key => label, kind: key => label }
 export function sheetTabs(st, today, names) {
@@ -182,9 +197,7 @@ export function sheetTabs(st, today, names) {
     const tx = st.tx.filter(t => t.pot === p.id), spent = sum(tx), d = tx.map(t => t.date).sort();
     return [p.name, names.kind(p.kind), p.budget ?? '', spent, p.budget == null ? '' : r2(p.budget - spent), tx.length, d[0] || '', d[d.length - 1] || ''];
   });
-  const dates = [...st.tx, ...st.income].map(t => t.date).filter(d => d <= today).sort(), months = [];
-  for (let m = today.slice(0, 7); dates.length && m >= dates[0].slice(0, 7); m = shiftMonth(m, -1)) months.push(m);
-  const monthly = months.map(m => {
+  const monthly = activeMonths(st, today).map(m => {
     const s = monthSummary(st, m, today), got = sum(st.income.filter(t => t.date.startsWith(m)));
     return [m, s.total, s.everyday, s.special, got, investedIn(st, m, today), r2(got - s.total), s.count];
   });

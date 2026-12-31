@@ -132,3 +132,9 @@ main.enter .chart i::after{animation:bar .4s cubic-bezier(.2,.8,.3,1) backwards;
 .themes i{display:block;height:54px;border-radius:12px;margin-bottom:9px}
 .t-midnight{background:linear-gradient(135deg,#7B61FF,#1E1470 70%,#22D3EE)}.t-gold{background:linear-gradient(135deg,#EBB24C,#3D2705 75%)}
 .t-forest{background:linear-gradient(135deg,#4CD39F,#063D2C 70%,#A3E635)}.t-ocean{background:linear-gradient(135deg,#4FB3FF,#0A2363 70%,#22D3EE)}
+
+.mgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
+.mtile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px 16px;text-align:left;min-width:0;cursor:pointer;transition:transform .15s}.mtile:active{transform:scale(.97)}
+.mtile small{color:var(--mute);font-size:14px}.mtile b{font-size:20px}.mtile .bar{width:100%;margin:6px 0 6px}
+.mtile .mute{font-size:13px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mtile .mute:empty{display:none}
+.row.add{min-height:52px;color:var(--acc)}
